@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pointer landing on a highlighted link. Drawn in the 512 px store-icon coordinates, then scaled
+     so everything stays inside the 66dp circle that every launcher mask keeps visible. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.155"
+        android:scaleY="0.155"
+        android:translateX="14.3"
+        android:translateY="9.5">
+        <path
+            android:fillColor="#111922"
+            android:pathData="M157,128 H355 A75,75 0 0 1 355,278 H157 A75,75 0 0 1 157,128 Z"
+            android:strokeColor="#F5A623"
+            android:strokeWidth="26" />
+        <path
+            android:fillColor="#F5A623"
+            android:pathData="M163,190 H257 A13,13 0 0 1 257,216 H163 A13,13 0 0 1 163,190 Z" />
+        <group
+            android:scaleX="11"
+            android:scaleY="11"
+            android:translateX="262"
+            android:translateY="206">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M0,0 L0,20 L5,15.5 L8.5,23 L11.5,21.5 L8,14.5 L14.5,14.5 Z"
+                android:strokeColor="#0A0D12"
+                android:strokeLineJoin="round"
+                android:strokeWidth="1.5" />
+        </group>
+    </group>
+</vector>
