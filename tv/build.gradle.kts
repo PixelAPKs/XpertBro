@@ -1,5 +1,13 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
+}
+
+// Release signing comes from the git-ignored local.properties (release.storeFile, release.storePassword,
+// release.keyAlias, release.keyPassword). Without them the release build is simply left unsigned.
+val local = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
 android {
@@ -16,8 +24,18 @@ android {
         versionName = "1.0"
     }
 
+    local.getProperty("release.storeFile")?.let { store ->
+        signingConfigs.create("release") {
+            storeFile = file(store)
+            storePassword = local.getProperty("release.storePassword")
+            keyAlias = local.getProperty("release.keyAlias")
+            keyPassword = local.getProperty("release.keyPassword")
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                 enable = true
             }
