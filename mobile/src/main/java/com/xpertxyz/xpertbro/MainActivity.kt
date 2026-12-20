@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -58,7 +59,8 @@ private const val MAX_LINE = 4096
 private const val POINTER_GAIN = 1.4f   // TV dp per phone dp for a slow, precise drag...
 private const val POINTER_ACCEL = 0.12f // ...plus this for every dp the finger covered since the last touch sample...
 private const val POINTER_MAX = 5f      // ...up to this, so a quick flick crosses the screen
-private const val SCROLL_GAIN = 2.5f    // TV dp scrolled per phone dp of two-finger drag
+private const val SCROLL_GAIN = 2.5f    // TV dp scrolled per phone dp of scroll drag
+private const val SCROLL_STRIP = 48f    // width in dp of the one-finger scroll strip on the touchpad's right edge
 private const val TAP_MS = 250L         // a touch shorter than this that stayed put is a click
 private const val CONNECT_MS = 5000
 private const val DPAD_SIZE = 0.42f     // D-pad ring radius, as a share of the pad's shorter side
@@ -76,7 +78,7 @@ private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK" // A
  * The phone as a remote for XpertBro on the TV, in one of two modes picked above the pad.
  * Touchpad:
  *   drag -> move the pointer      tap -> click      hold, then drag -> press and hold / select
- *   two fingers -> scroll
+ *   two fingers, or one finger on the right-edge strip -> scroll
  * D-pad: the TV remote's own keys. Press a direction -> the pointer jumps to the next link,
  *   hold it -> the pointer moves freely, OK -> click (hold for a long-press).
  * Back, Home, Address and Keyboard buttons sit below the pad in both modes.
@@ -103,7 +105,7 @@ class MainActivity : Activity() {
     private lateinit var hostField: EditText
     private lateinit var touchpad: View
     private lateinit var dpad: View
-    private lateinit var modes: List<Button> // touchpad, D-pad
+    private lateinit var modes: List<TextView> // touchpad, D-pad
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -364,12 +366,22 @@ class MainActivity : Activity() {
         setTextColor(color)
     }
 
-    private fun button(text: String, onClick: () -> Unit) = Button(this).apply {
+    /** [icon] sits before the text, or above it when [stacked]. */
+    private fun button(text: String, icon: Int = 0, stacked: Boolean = false, onClick: () -> Unit) = Button(this).apply {
         this.text = text
         isAllCaps = false
         setTextColor(Color.WHITE)
         background = box()
         stateListAnimator = null
+        if (stacked) {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(0, icon, 0, 0)
+            textSize = 12f
+            setPadding(0, (9 * d).toInt(), 0, (5 * d).toInt())
+        } else if (icon != 0) {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+            compoundDrawablePadding = (8 * d).toInt()
+            setPadding((14 * d).toInt(), 0, (16 * d).toInt(), 0)
+        }
         setOnClickListener { onClick() }
     }
 
@@ -417,7 +429,7 @@ class MainActivity : Activity() {
         if (found.isEmpty()) tvList.addView(label("Looking for TVs…", 15f, MUTED))
         val gap = (12 * d).toInt()
         for ((name, address) in found) {
-            tvList.addView(button(name) { connect(address) },
+            tvList.addView(button(name, R.drawable.ic_tv) { connect(address) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL },
                 LinearLayout.LayoutParams(MATCH_PARENT, (56 * d).toInt()).apply { bottomMargin = gap })
         }
     }
@@ -425,6 +437,7 @@ class MainActivity : Activity() {
     private fun buildRemotePage(): View {
         val gap = (12 * d).toInt()
         val h = (52 * d).toInt()
+        val keys = (60 * d).toInt() // the bottom row: icon above label
         connectedTo = label("", 14f, MUTED)
         typeField = field("Type here: it appears on the TV").apply {
             // Visible-password mode: no autocorrect rewriting what was already sent, nothing learned by the keyboard.
@@ -458,24 +471,29 @@ class MainActivity : Activity() {
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(connectedTo, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(button("Disconnect") {
+                addView(button("Disconnect", R.drawable.ic_close) {
                     prefs.edit().putBoolean("auto", false).apply() // a deliberate goodbye: do not walk back in on the next start
                     link?.close()
                 }, WRAP_CONTENT, (40 * d).toInt())
             })
             touchpad = Touchpad(context)
             dpad = Dpad(context)
-            fun mode(text: String, dpadMode: Boolean) = Button(context).apply {
-                this.text = text
-                isAllCaps = false
-                stateListAnimator = null
-                background = GradientDrawable().apply { cornerRadius = 12 * d; setColor(PANEL) }
-                setOnClickListener { setMode(dpadMode) }
+            // A label inside a frame, so icon and text sit together in the middle of a wide button.
+            fun mode(text: String, icon: Int, dpadMode: Boolean) = label(text, 14f, MUTED).apply {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+                compoundDrawablePadding = (8 * d).toInt()
+                gravity = Gravity.CENTER_VERTICAL
+            }.also { t ->
+                FrameLayout(context).apply {
+                    background = GradientDrawable().apply { cornerRadius = 12 * d; setColor(PANEL) }
+                    setOnClickListener { setMode(dpadMode) }
+                    addView(t, FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT, Gravity.CENTER))
+                }
             }
-            modes = listOf(mode("Touchpad", false), mode("D-pad", true))
+            modes = listOf(mode("Touchpad", R.drawable.ic_touch, false), mode("D-pad", R.drawable.ic_dpad, true))
             addView(LinearLayout(context).apply {
-                addView(modes[0], LinearLayout.LayoutParams(0, (40 * d).toInt(), 1f).apply { rightMargin = gap / 2 })
-                addView(modes[1], LinearLayout.LayoutParams(0, (40 * d).toInt(), 1f))
+                addView(modes[0].parent as View, LinearLayout.LayoutParams(0, (40 * d).toInt(), 1f).apply { rightMargin = gap / 2 })
+                addView(modes[1].parent as View, LinearLayout.LayoutParams(0, (40 * d).toInt(), 1f))
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = gap })
             addView(FrameLayout(context).apply {
                 addView(touchpad, MATCH_PARENT, MATCH_PARENT)
@@ -484,13 +502,13 @@ class MainActivity : Activity() {
             setMode(prefs.getBoolean("dpad", false))
             addView(typeField, LinearLayout.LayoutParams(MATCH_PARENT, h).apply { bottomMargin = gap })
             addView(LinearLayout(context).apply {
-                fun add(text: String, last: Boolean = false, onClick: () -> Unit) =
-                    addView(button(text, onClick), LinearLayout.LayoutParams(0, h, 1f).apply { if (!last) rightMargin = gap / 2 })
-                add("Back") { link?.send("back") }
-                add("Home") { link?.send("home") }
+                fun add(text: String, icon: Int, last: Boolean = false, onClick: () -> Unit) =
+                    addView(button(text, icon, stacked = true, onClick = onClick), LinearLayout.LayoutParams(0, keys, 1f).apply { if (!last) rightMargin = gap / 2 })
+                add("Back", R.drawable.ic_back) { link?.send("back") }
+                add("Home", R.drawable.ic_home) { link?.send("home") }
                 // Opens (or closes) the TV's address bar with its address selected, ready to be typed over.
-                add("Address") { link?.send("bar"); keyboard(true) }
-                add("Keyboard", last = true) { keyboard(typeField.visibility != View.VISIBLE) }
+                add("Address", R.drawable.ic_search) { link?.send("bar"); keyboard(true) }
+                add("Keyboard", R.drawable.ic_keyboard, last = true) { keyboard(typeField.visibility != View.VISIBLE) }
             })
         }
     }
@@ -503,7 +521,8 @@ class MainActivity : Activity() {
         modes.forEachIndexed { i, b ->
             val on = (i == 1) == dpadMode
             b.setTextColor(if (on) ACCENT else MUTED)
-            (b.background as GradientDrawable).setStroke((1.5f * d).toInt(), if (on) ACCENT else LINE)
+            b.compoundDrawableTintList = ColorStateList.valueOf(if (on) ACCENT else MUTED)
+            ((b.parent as View).background as GradientDrawable).setStroke((1.5f * d).toInt(), if (on) ACCENT else LINE)
         }
     }
 
@@ -527,6 +546,8 @@ class MainActivity : Activity() {
         private var moved = false   // left the touch slop: a drag, not a tap
         private var multi = false   // a second finger joined: a scroll, until every finger is up
         private var holding = false // long-press sent "d": the TV has a finger down until ours lifts
+        private var strip = false   // the touch began on the right-edge strip: one finger scrolls
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = LINE; strokeCap = Paint.Cap.ROUND; strokeWidth = 4 * d }
 
         private val hold = Runnable {
             holding = true
@@ -535,7 +556,8 @@ class MainActivity : Activity() {
         }
 
         init {
-            text = "Drag to move the pointer\nTap to click\nTwo fingers to scroll\nHold, then drag, to press and hold"
+            text = "Drag to move the pointer\nTap to click\nTwo fingers, or the right edge, to scroll\nHold, then drag, to press and hold"
+            setPadding(0, 0, (SCROLL_STRIP * d).toInt(), 0) // the hint centres in the pointer area
             gravity = Gravity.CENTER
             setTextColor(MUTED)
             textSize = 14f
@@ -547,13 +569,21 @@ class MainActivity : Activity() {
             }
         }
 
+        /** The strip's track: a rounded line down the middle of the right edge. */
+        override fun onDraw(c: Canvas) {
+            super.onDraw(c)
+            val x = width - SCROLL_STRIP * d / 2
+            c.drawLine(x, 20 * d, x, height - 20 * d, paint)
+        }
+
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val l = link ?: return true
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x; downY = e.y; lastX = e.x; lastY = e.y
                     moved = false; multi = false; holding = false
-                    postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                    strip = e.x > width - SCROLL_STRIP * d
+                    if (!strip) postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     multi = true
@@ -572,7 +602,8 @@ class MainActivity : Activity() {
                         moved = true
                         removeCallbacks(hold)
                     }
-                    if (e.pointerCount > 1) l.scroll(dx * SCROLL_GAIN, dy * SCROLL_GAIN)
+                    if (strip) l.scroll(0f, dy * SCROLL_GAIN)
+                    else if (e.pointerCount > 1) l.scroll(dx * SCROLL_GAIN, dy * SCROLL_GAIN)
                     else if (!multi && (moved || holding)) {
                         val gain = min(POINTER_GAIN + POINTER_ACCEL * hypot(dx, dy), POINTER_MAX)
                         l.move(dx * gain, dy * gain)
@@ -581,7 +612,7 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     removeCallbacks(hold)
                     if (holding) l.send("u")
-                    else if (!moved && !multi && e.actionMasked == MotionEvent.ACTION_UP && e.eventTime - e.downTime < TAP_MS) {
+                    else if (!strip && !moved && !multi && e.actionMasked == MotionEvent.ACTION_UP && e.eventTime - e.downTime < TAP_MS) {
                         l.send("d"); l.send("u")
                     }
                 }

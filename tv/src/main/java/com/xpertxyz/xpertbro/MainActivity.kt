@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -382,15 +383,28 @@ class MainActivity : Activity() {
             addState(intArrayOf(android.R.attr.state_focused), shape(BAR_ACCENT))
             addState(intArrayOf(), shape(BAR_LINE))
         }
-        fun button(label: String, onClick: (Button) -> Unit) = Button(this).apply {
+        fun button(label: String, icon: Int, onClick: (Button) -> Unit) = Button(this).apply {
             text = label
             isAllCaps = false
             setTextColor(Color.WHITE)
             background = box()
             minHeight = 0
             minimumHeight = 0
-            setPadding((16 * d).toInt(), 0, (16 * d).toInt(), 0)
+            setPadding((12 * d).toInt(), 0, (16 * d).toInt(), 0)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+            compoundDrawablePadding = (6 * d).toInt()
             setOnClickListener { onClick(this) }
+        }
+        fun iconButton(icon: Int, label: String, onClick: () -> Unit) = ImageButton(this).apply {
+            setImageResource(icon)
+            contentDescription = label
+            background = box()
+            setOnClickListener { onClick() }
+        }
+        // The bolt lights up while Lite mode is on.
+        fun showLite(b: Button) {
+            b.text = liteLabel()
+            b.compoundDrawableTintList = ColorStateList.valueOf(if (lite) BAR_ACCENT else Color.WHITE)
         }
         address = EditText(this).apply {
             hint = "Search or type a web address"
@@ -414,19 +428,15 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(gap * 2, gap, gap * 2, gap)
             visibility = View.INVISIBLE // invisible, not gone: it keeps its height for the slide
-            backButton = ImageButton(this@MainActivity).apply {
-                setImageResource(R.drawable.ic_back)
-                contentDescription = "Back"
-                background = box()
-                setOnClickListener { web.goBack(); hideBar() }
-            }
+            backButton = iconButton(R.drawable.ic_back, "Back") { web.goBack(); hideBar() }
             addView(backButton, h + gap, h)
-            addView(button("Home") { web.loadUrl(home); hideBar() }, LinearLayout.LayoutParams(WRAP_CONTENT, h).apply { leftMargin = gap })
+            addView(iconButton(R.drawable.ic_home, "Home") { web.loadUrl(home); hideBar() },
+                LinearLayout.LayoutParams(h + gap, h).apply { leftMargin = gap })
             addView(address, LinearLayout.LayoutParams(0, h, 1f).apply { leftMargin = gap; rightMargin = gap })
             // Stays open after a press so the new state is visible and one more press undoes it.
-            addView(button(liteLabel()) { lite = !lite; it.text = liteLabel(); applyLite() },
+            addView(button("", R.drawable.ic_bolt) { lite = !lite; showLite(it); applyLite() }.also(::showLite),
                 LinearLayout.LayoutParams(WRAP_CONTENT, h).apply { rightMargin = gap })
-            addView(button("Set as homepage") {
+            addView(button("Set as homepage", R.drawable.ic_pin) {
                 typed()?.let {
                     home = it
                     Toast.makeText(this@MainActivity, "Homepage: $it", Toast.LENGTH_SHORT).show()

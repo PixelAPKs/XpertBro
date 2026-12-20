@@ -78,7 +78,7 @@ The pad has two modes, picked with the Touchpad / D-pad switch above it; the cho
 | **Touchpad:** drag one finger | Move the pointer |
 | Tap | Click |
 | Hold, then drag | Press and hold (long-press, text selection) |
-| Drag two fingers | Scroll |
+| Drag two fingers, or one finger on the right-edge strip | Scroll |
 | **D-pad:** press a direction | Jump to the next clickable element, exactly as the TV remote does |
 | Hold a direction | Move the pointer freely; scroll at a screen edge |
 | OK | Click (hold for a long-press) |
