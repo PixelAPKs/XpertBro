@@ -3,6 +3,7 @@ package com.xpertxyz.xpertbro
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -10,6 +11,7 @@ import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
@@ -33,7 +35,9 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 import kotlin.math.min
 
 private const val TAG = "XpertBro" // timings: adb shell setprop log.tag.XpertBro DEBUG
@@ -52,6 +56,10 @@ private const val MENU_HOLD_MS = 500L // hold BACK this long for the address bar
 private const val TOP_HITS = 2        // UP presses against the top of the page that bring the address bar down...
 private const val TOP_PUSH_S = 0.35f  // ...or seconds of holding UP against it
 private const val BAR_MS = 150L       // address bar slide
+private const val REMOTE_MAX = 2000f  // largest pointer / scroll step, in dp, accepted from the phone in one message
+
+// Android 17+: needed for the phone remote's connection and for pages on the local network (a router's admin page).
+private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
 // Address bar colours, taken from xpertxyz.in: near-black navy, slate panels, amber accent.
 private const val BAR_BG = 0xF20A0D12.toInt()
@@ -69,6 +77,13 @@ private const val LITE_CSS = "*,*::before,*::after{animation-duration:.001s!impo
     "animation-iteration-count:1!important;transition-duration:0s!important;transition-delay:0s!important;" +
     "scroll-behavior:auto!important;backdrop-filter:none!important;filter:none!important}"
 
+// The phone's D-pad, by the names it sends.
+private val REMOTE_KEYS = mapOf(
+    "up" to KeyEvent.KEYCODE_DPAD_UP, "down" to KeyEvent.KEYCODE_DPAD_DOWN,
+    "left" to KeyEvent.KEYCODE_DPAD_LEFT, "right" to KeyEvent.KEYCODE_DPAD_RIGHT,
+    "ok" to KeyEvent.KEYCODE_DPAD_CENTER,
+)
+
 // Directions are KEYCODE_DPAD_x - KEYCODE_DPAD_UP: 0=up 1=down 2=left 3=right (snap.js uses the same).
 private val DX = intArrayOf(0, 0, -1, 1)
 private val DY = intArrayOf(-1, 1, 0, 0)
@@ -78,6 +93,7 @@ private val DY = intArrayOf(-1, 1, 0, 0)
  * D-pad hold   -> cursor moves freely; pushing against a screen edge scrolls.
  * OK           -> real tap at the cursor.   BACK -> history back.
  * UP twice at the top of the page, hold BACK, or MENU -> address bar. DOWN / BACK closes it.
+ * The phone app (the :mobile module) drives the same cursor as a touchpad through [RemoteServer].
  *
  * The cursor is a native view moved by translation only, so it never waits on the page.
  */
@@ -87,6 +103,8 @@ class MainActivity : Activity() {
     private lateinit var bar: LinearLayout
     private lateinit var address: EditText
     private lateinit var backButton: ImageButton
+    private lateinit var pinView: TextView
+    private val remote by lazy { RemoteServer(this, prefs, ::showPin, ::onRemote) }
     private val prefs by lazy { getPreferences(MODE_PRIVATE) }
     private val snapJs by lazy { assets.open("snap.js").bufferedReader().use { it.readText() } }
     private val density by lazy { resources.displayMetrics.density }
@@ -103,6 +121,10 @@ class MainActivity : Activity() {
     private var barOpen = false
     private var topHits = 0        // UP presses in a row that found nothing above and nothing to scroll
     private var topPush = 0f       // seconds the held cursor has pushed against the top of the page
+
+    // Pointer and scroll travel from the phone, in dp, summed by its network thread until the next frame.
+    private val pending = FloatArray(4) // move x, move y, scroll x, scroll y; guarded by itself
+    private var pendingPosted = false
 
     private var home: String
         get() = prefs.getString("home", DEFAULT_HOME)!!
@@ -132,19 +154,36 @@ class MainActivity : Activity() {
         }
         cursor = CursorView(this)
         buildBar()
+        pinView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { // opaque: it must be readable over any page
+                cornerRadius = 12 * density
+                setColor(BAR_FIELD)
+                setStroke((2 * density).toInt(), BAR_ACCENT)
+            }
+            setPadding((28 * density).toInt(), (16 * density).toInt(), (28 * density).toInt(), (16 * density).toInt())
+            visibility = View.GONE
+        }
         setContentView(FrameLayout(this).apply {
             addView(web, MATCH_PARENT, MATCH_PARENT)
             addView(bar, MATCH_PARENT, WRAP_CONTENT) // drawn over the page: showing it never resizes the WebView
             addView(cursor, cursor.size, cursor.size)
+            addView(pinView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
         })
+        if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(LOCAL_NETWORK), 0)
+        }
         web.requestFocus()
         web.post { moveTo(web.width / 2f, web.height / 2f, animate = false) }
         web.loadUrl(home)
         Toast.makeText(this, "Address bar: press UP at the top of a page, or hold BACK", Toast.LENGTH_LONG).show()
     }
 
-    override fun onResume() { super.onResume(); web.onResume() }
-    override fun onPause() { stopFree(); web.onPause(); super.onPause() }
+    // The remote listens only while the browser is on screen.
+    override fun onResume() { super.onResume(); web.onResume(); remote.start() }
+    override fun onPause() { remote.stop(); stopFree(); web.onPause(); super.onPause() }
     override fun onDestroy() { web.destroy(); super.onDestroy() }
 
     // ---- keys -------------------------------------------------------------------------------
@@ -366,7 +405,7 @@ class MainActivity : Activity() {
             background = box()
             setPadding((14 * d).toInt(), 0, (14 * d).toInt(), 0)
             // The keyboard's Go key loads the address.
-            setOnEditorActionListener { _, _, _ -> typed()?.let { web.loadUrl(it); hideBar() }; true }
+            setOnEditorActionListener { _, _, _ -> go(); true }
         }
         val h = (40 * d).toInt()
         val gap = (8 * d).toInt()
@@ -399,6 +438,10 @@ class MainActivity : Activity() {
     /** What is in the address field as a URL; null when it is empty. */
     private fun typed() = address.text.trim().toString().takeIf { it.isNotEmpty() }?.let(::toUrl)
 
+    private fun go() {
+        typed()?.let { web.loadUrl(it); hideBar() }
+    }
+
     private fun showBar() {
         stopFree()
         topHits = 0
@@ -421,6 +464,92 @@ class MainActivity : Activity() {
         cursor.visibility = View.VISIBLE
         bar.animate().translationY(-bar.height.toFloat()).setDuration(BAR_MS)
             .withEndAction { bar.visibility = View.INVISIBLE }.start()
+    }
+
+    // ---- phone remote -----------------------------------------------------------------------
+
+    private fun showPin(pin: String?) {
+        pinView.text = "Phone remote pairing code\n${pin?.chunked(3)?.joinToString(" ")}"
+        pinView.visibility = if (pin == null) View.GONE else View.VISIBLE
+    }
+
+    /** One command line from a paired phone. Runs on that connection's network thread. */
+    private fun onRemote(line: String) {
+        val cmd = line.substringBefore(' ')
+        val arg = line.substringAfter(' ', "")
+        if (cmd == "m" || cmd == "s") {
+            // Touchpad travel arrives faster than frames: sum it here, apply it once per frame.
+            val v = arg.split(' ').mapNotNull { it.toFloatOrNull()?.takeIf(Float::isFinite)?.coerceIn(-REMOTE_MAX, REMOTE_MAX) }
+            if (v.size != 2) return
+            val at = if (cmd == "m") 0 else 2
+            synchronized(pending) {
+                pending[at] += v[0]
+                pending[at + 1] += v[1]
+                if (pendingPosted) return
+                pendingPosted = true
+            }
+            web.postOnAnimation(::applyPending)
+        } else runOnUiThread {
+            when (cmd) {
+                "d" -> if (!barOpen) tap(true)   // finger down / up at the cursor: tap, or press and hold
+                "u" -> tap(false)
+                "t" -> type(arg)
+                "bs" -> key(KeyEvent.KEYCODE_DEL)
+                "enter" -> if (barOpen) go() else key(KeyEvent.KEYCODE_ENTER)
+                "back" -> if (barOpen) hideBar() else if (web.canGoBack()) web.goBack()
+                "home" -> { if (barOpen) hideBar(); web.loadUrl(home) }
+                "bar" -> if (barOpen) hideBar() else showBar()
+                "kd", "kr", "ku" -> REMOTE_KEYS[arg]?.let { remoteKey(cmd, it) } // D-pad key down / held / up
+                "lost" -> { stopFree(); tap(false) } // the phone went away mid-press: let go for it
+            }
+        }
+    }
+
+    private fun applyPending() {
+        val mx: Float; val my: Float; val sx: Float; val sy: Float
+        synchronized(pending) {
+            mx = pending[0]; my = pending[1]; sx = pending[2]; sy = pending[3]
+            pending.fill(0f)
+            pendingPosted = false
+        }
+        if (barOpen || web.width == 0) return
+        stopFree()
+        // Two fingers drag the page like a touchscreen: finger up = page content up.
+        if (sx != 0f || sy != 0f) mouse(MotionEvent.ACTION_SCROLL, h = -sx * density / wheelTick, v = sy * density / wheelTick)
+        if (mx != 0f || my != 0f) {
+            moveTo((cx + mx * density).coerceIn(0f, web.width - 1f), (cy + my * density).coerceIn(0f, web.height - 1f), animate = false)
+        }
+    }
+
+    /** A key of the phone's D-pad, through the same path as the TV remote's: press snaps, hold moves freely, OK taps. */
+    private fun remoteKey(cmd: String, code: Int) {
+        // Injected keys never reach the system's focus search, which is what walks along the bar: do that step here.
+        // ponytail: so LEFT/RIGHT leave the address field at once instead of first moving its caret.
+        if (barOpen && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            val way = if (code == KeyEvent.KEYCODE_DPAD_LEFT) View.FOCUS_LEFT else View.FOCUS_RIGHT
+            if (cmd == "kd") currentFocus?.focusSearch(way)?.requestFocus()
+            return
+        }
+        val t = SystemClock.uptimeMillis()
+        // "kr" is the phone saying the key is still down: a repeat, which is what starts free mode.
+        dispatchKeyEvent(KeyEvent(t, t, if (cmd == "ku") KeyEvent.ACTION_UP else KeyEvent.ACTION_DOWN, code, if (cmd == "kr") 1 else 0))
+    }
+
+    /** Text typed on the phone goes into the address field while the bar is open, else into the page's focused field. */
+    private fun type(text: String) {
+        if (barOpen) {
+            val a = address.selectionStart.coerceAtLeast(0)
+            val b = address.selectionEnd.coerceAtLeast(0)
+            address.text.replace(minOf(a, b), maxOf(a, b), text)
+            address.setSelection(minOf(a, b) + text.length) // caret after it, or the next letter would replace this one
+        } else web.evaluateJavascript("document.execCommand('insertText',false,${JSONObject.quote(text)})", null)
+    }
+
+    /** A key straight to the field, past dispatchKeyEvent above (which would turn ENTER into a tap). */
+    private fun key(code: Int) {
+        val target: View = if (barOpen) address else web
+        target.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        target.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
 
     // ---- lite mode --------------------------------------------------------------------------
