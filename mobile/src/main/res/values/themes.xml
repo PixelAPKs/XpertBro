@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="icon_background">#0A0D12</color>
 
-    <style name="Theme.XpertBro" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.XpertBro" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/icon_background</item>
+        <item name="android:colorAccent">#F5A623</item>
+    </style>
 </resources>

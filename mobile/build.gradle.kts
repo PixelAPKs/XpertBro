@@ -1,6 +1,12 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.compose)
+}
+
+// Release signing comes from the git-ignored local.properties, as in :tv.
+val local = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
 android {
@@ -10,20 +16,30 @@ android {
     }
 
     defaultConfig {
+        // The same app as :tv on Google Play: phones get this remote, TVs get the browser.
         applicationId = "com.xpertxyz.xpertbro"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
+        // Play needs every bundle of one app to have its own version code. Phone builds count from
+        // 1_000_000 so they never collide with the TV's, and win on a device that could take either.
+        versionCode = 1_000_001
         versionName = "1.0"
+    }
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    local.getProperty("release.storeFile")?.let { store ->
+        signingConfigs.create("release") {
+            storeFile = file(store)
+            storePassword = local.getProperty("release.storePassword")
+            keyAlias = local.getProperty("release.keyAlias")
+            keyPassword = local.getProperty("release.keyPassword")
+        }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
         }
     }
@@ -31,25 +47,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
-    buildFeatures {
-        compose = true
-    }
 }
 
-dependencies {
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    testImplementation(libs.junit)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.junit)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
-    debugImplementation(libs.androidx.compose.ui.tooling)
-}
+// No dependencies on purpose, like :tv: one Activity, platform views, a socket.
