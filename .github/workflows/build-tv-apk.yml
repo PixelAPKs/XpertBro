@@ -29,8 +29,9 @@ jobs:
       - name: Set up Android SDK tools
         uses: android-actions/setup-android@v4
 
-      - name: Install Android platform 37
-        run: sdkmanager "platforms;android-37"
+      - name: Install Android SDK 37 packages
+        run: |
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Build TV debug APK
         run: |
